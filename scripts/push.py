@@ -3,7 +3,7 @@ Sync Assignment 2 to compute server and submit a Slurm run.
 
 Usage examples:
   python scripts/push.py --server my-hpc --epochs 1
-  python scripts/push.py --server my-hpc --epochs 20 --partition priority
+  python scripts/push.py --server my-hpc --epochs 20 --partition priority --new-run
 """
 
 import argparse
@@ -38,7 +38,7 @@ def main():
     parser.add_argument(
         "--install-deps",
         action="store_true",
-        help="Install common runtime deps (currently matplotlib) at job start",
+        help="Install compute-server runtime deps (keras 2.14 + matplotlib) at job start",
     )
     parser.add_argument(
         "--new-run",
@@ -57,6 +57,7 @@ def main():
         "--exclude=*.pyc",
         "--exclude=.git/",
         "--exclude=*.ipynb",
+        "--exclude=AttentionIsAllYouNeed.pdf",
     ]
 
     print(info(f"Syncing code {local_dir} -> {args.server}:{remote_dir} ..."))
@@ -70,7 +71,7 @@ def main():
     print(info("Submitting job..."))
     install_parts = []
     if args.install_deps:
-        install_parts.append("python3 -m pip install --user -q matplotlib")
+        install_parts.append("python3 -m pip install --user -q keras==2.14.0 matplotlib")
     elif args.install_matplotlib:
         install_parts.append("python3 -m pip install --user -q matplotlib")
     install_cmd = " && ".join(install_parts)
@@ -78,13 +79,14 @@ def main():
         install_cmd += " && "
     run_arg = f"--run-id {run_id} " if run_id is not None else ""
     job_tag = run_id if run_id is not None else "resume"
+    slurm_run_label = run_id if run_id is not None else "resume"
     sbatch_inline = (
         f"cd {remote_dir} && mkdir -p results && sbatch "
         f"--job-name=mt_a2_{job_tag} "
         f"--time={args.time} --ntasks=1 --cpus-per-task={args.cpus} "
         f"--gres=gpu:{args.gpus} --partition={args.partition} --requeue "
-        f"--output=results/slurm_{run_id}_%j.out "
-        f"--wrap='{install_cmd}python3 Lab2_machine_translation-1.py "
+        f"--output=results/slurm_{slurm_run_label}_%j.out "
+        f"--wrap='{install_cmd}python3 -m experiments.run_translation "
         f"{run_arg}--epochs {args.epochs} --sample-count {args.sample_count}'"
     )
     result = subprocess.run(["ssh", args.server, sbatch_inline], capture_output=True, text=True)
