@@ -31,11 +31,12 @@ python3 -m pip install -r requirements.txt
 - `experiments/task0_baseline.py` - Task 0 baseline experiment
 - `experiments/task1_custom_mha.py` - Task 1 custom MHA experiment
 - `experiments/task2_attention_viz.py` - Task 2 attention visualization
-- `experiments/run_translation.py` - shared experiment runner
+- `experiments/run_translation.py` - CLI entrypoint (`--mode all|task0|task1|task2`)
+- `experiments/context.py` - dataset, vectorizers, run directory, shared CLI flags
 - `shared/` - runtime, data, models, artifacts, visualization modules
 - `scripts/push.py` - sync + submit Slurm job
 - `scripts/check.py` - monitor jobs + pull results
-- `Lab2_machine_translation-base-code.py` - original assignment base reference
+- `report.md` - concise assignment report
 
 ## Run locally
 
@@ -63,10 +64,10 @@ Force new run (otherwise it resumes latest incomplete run):
 python3 scripts/push.py --server <ssh-alias> --epochs 30 --sample-count 5 --new-run
 ```
 
-Install matplotlib on server at submit-time:
+Bootstrap missing Python packages on the server before training (`keras==2.14.0` and `matplotlib`; TensorFlow is expected to already match the node image—see `requirements.txt` for the full local stack):
 
 ```bash
-python3 scripts/push.py --server <ssh-alias> --epochs 30 --sample-count 5 --new-run --install-matplotlib
+python3 scripts/push.py --server <ssh-alias> --epochs 30 --sample-count 5 --new-run --install-deps
 ```
 
 ## Monitor and pull results

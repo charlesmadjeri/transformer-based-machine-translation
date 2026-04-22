@@ -31,11 +31,6 @@ def main():
     parser.add_argument("--gpus", type=int, default=1)
     parser.add_argument("--partition", default="priority")
     parser.add_argument(
-        "--install-matplotlib",
-        action="store_true",
-        help="Install matplotlib in user site-packages at job start",
-    )
-    parser.add_argument(
         "--install-deps",
         action="store_true",
         help="Install compute-server runtime deps (keras 2.14 + matplotlib) at job start",
@@ -72,8 +67,6 @@ def main():
     install_parts = []
     if args.install_deps:
         install_parts.append("python3 -m pip install --user -q keras==2.14.0 matplotlib")
-    elif args.install_matplotlib:
-        install_parts.append("python3 -m pip install --user -q matplotlib")
     install_cmd = " && ".join(install_parts)
     if install_cmd:
         install_cmd += " && "
