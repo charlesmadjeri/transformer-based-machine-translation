@@ -51,11 +51,14 @@ def prepare_context(args) -> ExperimentContext:
     }
 
     set_seed(config["seed"])
+    # parrallel text
     text_pairs = load_text_pairs(project_root / "dataset")
     train_pairs, val_pairs, test_pairs = split_pairs(text_pairs, seed=config["seed"])
+    # word embeddings
     eng_vectorization, spa_vectorization = build_vectorizers(
         train_pairs, config["vocab_size"], config["sequence_length"]
     )
+    # build batched datasets
     train_ds, val_ds = build_datasets(
         train_pairs, val_pairs, eng_vectorization, spa_vectorization, config["batch_size"]
     )

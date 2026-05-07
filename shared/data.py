@@ -11,6 +11,7 @@ def _custom_standardization(input_string, strip_chars):
     return tf_strings.regex_replace(lowercase, "[%s]" % re.escape(strip_chars), "")
 
 
+# Load raw parallel text
 def load_text_pairs(dataset_dir: pathlib.Path):
     dataset_dir.mkdir(parents=True, exist_ok=True)
     text_file = keras.utils.get_file(
@@ -34,6 +35,7 @@ def load_text_pairs(dataset_dir: pathlib.Path):
     return text_pairs
 
 
+# Shuffle and split dataset to make train/val/test pairs
 def split_pairs(text_pairs, seed=42):
     rng = random.Random(seed)
     pairs = list(text_pairs)
@@ -46,16 +48,20 @@ def split_pairs(text_pairs, seed=42):
     return train_pairs, val_pairs, test_pairs
 
 
+# Build text vectorizers
 def build_vectorizers(train_pairs, vocab_size, sequence_length):
+    # cleanup
     strip_chars = string.punctuation + "¿"
     strip_chars = strip_chars.replace("[", "").replace("]", "")
 
+    # target/decoder
     eng_vectorization = TextVectorization(
         max_tokens=vocab_size,
         output_mode="int",
         output_sequence_length=sequence_length + 1,
         standardize=lambda s: _custom_standardization(s, strip_chars),
     )
+    # source/encoder
     spa_vectorization = TextVectorization(
         max_tokens=vocab_size,
         output_mode="int",
@@ -65,6 +71,7 @@ def build_vectorizers(train_pairs, vocab_size, sequence_length):
 
     train_eng_texts = [pair[1] for pair in train_pairs]
     train_spa_texts = [pair[0] for pair in train_pairs]
+    # build vocab mapping token-> index
     eng_vectorization.adapt(train_eng_texts)
     spa_vectorization.adapt(train_spa_texts)
 
@@ -72,6 +79,7 @@ def build_vectorizers(train_pairs, vocab_size, sequence_length):
 
 
 def build_datasets(train_pairs, val_pairs, eng_vectorization, spa_vectorization, batch_size):
+    # Call text vectorizers to convert each word to index and each sentence to an index sequence
     def format_dataset(eng, spa):
         eng = eng_vectorization(eng)
         spa = spa_vectorization(spa)
@@ -81,6 +89,7 @@ def build_datasets(train_pairs, val_pairs, eng_vectorization, spa_vectorization,
             eng[:, 1:],
         )
 
+    # batching datasets
     def make_dataset(pairs):
         spa_texts, eng_texts = zip(*pairs)
         dataset = tf_data.Dataset.from_tensor_slices((list(eng_texts), list(spa_texts)))

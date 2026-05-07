@@ -37,9 +37,12 @@ class CustomMultiHeadAttention(layers.Layer):
 
     def call(self, query, key, value, attention_mask=None, return_attention_scores=False):
         batch_size = tf.shape(query)[0]
+        # project inputs into query, key, value and split by heads
         q = self.split_heads(self.q_proj(query), batch_size)
         k = self.split_heads(self.k_proj(key), batch_size)
         v = self.split_heads(self.v_proj(value), batch_size)
+
+        # Compute self-attention proba
         scores = tf.matmul(q, tf.transpose(k, (0, 1, 3, 2)))
         scores = scores / tf.sqrt(tf.cast(self.head_dim, dtype=tf.float32))
 
@@ -49,6 +52,8 @@ class CustomMultiHeadAttention(layers.Layer):
 
         weights = tf.nn.softmax(scores, axis=-1)
         self.last_attention_weights = weights
+
+        # merge per-head outputs to model shape
         attention_output = tf.matmul(weights, v)
         attention_output = tf.transpose(attention_output, (0, 2, 1, 3))
         concat_attention = tf.reshape(attention_output, (batch_size, -1, self.key_dim))
@@ -60,6 +65,24 @@ class CustomMultiHeadAttention(layers.Layer):
         return output
 
 
+# Compute for each token content and position embedding
+class PositionalEmbedding(layers.Layer):
+    # get token and position embeddings
+    def __init__(self, sequence_length, vocab_size, embed_dim, **kwargs):
+        super().__init__(**kwargs)
+        self.token_embeddings = layers.Embedding(input_dim=vocab_size, output_dim=embed_dim)
+        self.position_embeddings = layers.Embedding(input_dim=sequence_length, output_dim=embed_dim)
+
+    # return sum of token and position embeddings
+    def call(self, inputs):
+        length = tf.shape(inputs)[-1]
+        positions = tf.range(0, length, 1)
+        return self.token_embeddings(inputs) + self.position_embeddings(positions)
+
+    def compute_mask(self, inputs, mask=None):
+        return inputs != 0
+
+
 class _EncoderBase(layers.Layer):
     def __init__(self, embed_dim, dense_dim, num_heads, attention_layer, **kwargs):
         super().__init__(**kwargs)
@@ -67,6 +90,7 @@ class _EncoderBase(layers.Layer):
         self.dense_dim = dense_dim
         self.num_heads = num_heads
         self.attention = attention_layer
+        # feed-forward network
         self.dense_proj = keras.Sequential(
             [layers.Dense(dense_dim, activation="relu"), layers.Dense(embed_dim)]
         )
@@ -75,11 +99,13 @@ class _EncoderBase(layers.Layer):
         self.supports_masking = True
 
     def call(self, inputs, mask=None):
+        # Reshape mask for attention compat
         if mask is not None:
             padding_mask = tf.cast(mask[:, None, :], dtype=tf.float32)
         else:
             padding_mask = None
 
+        # Compute self-attention
         attention_output = self.attention(
             query=inputs, value=inputs, key=inputs, attention_mask=padding_mask
         )
@@ -89,6 +115,7 @@ class _EncoderBase(layers.Layer):
         return self.layernorm_2(proj_input + proj_output)
 
 
+# Keras multi-head attention encoder
 class BaselineTransformerEncoder(_EncoderBase):
     def __init__(self, embed_dim, dense_dim, num_heads, **kwargs):
         super().__init__(
@@ -100,6 +127,7 @@ class BaselineTransformerEncoder(_EncoderBase):
         )
 
 
+# Custom multi-head attention encoder
 class CustomTransformerEncoder(_EncoderBase):
     def __init__(self, embed_dim, dense_dim, num_heads, **kwargs):
         super().__init__(
@@ -111,26 +139,12 @@ class CustomTransformerEncoder(_EncoderBase):
         )
 
 
-class PositionalEmbedding(layers.Layer):
-    def __init__(self, sequence_length, vocab_size, embed_dim, **kwargs):
-        super().__init__(**kwargs)
-        self.token_embeddings = layers.Embedding(input_dim=vocab_size, output_dim=embed_dim)
-        self.position_embeddings = layers.Embedding(input_dim=sequence_length, output_dim=embed_dim)
-
-    def call(self, inputs):
-        length = tf.shape(inputs)[-1]
-        positions = tf.range(0, length, 1)
-        return self.token_embeddings(inputs) + self.position_embeddings(positions)
-
-    def compute_mask(self, inputs, mask=None):
-        return inputs != 0
-
-
 class TransformerDecoder(layers.Layer):
     def __init__(self, embed_dim, latent_dim, num_heads, **kwargs):
         super().__init__(**kwargs)
         self.attention_1 = layers.MultiHeadAttention(num_heads=num_heads, key_dim=embed_dim, name="self_attention")
         self.attention_2 = layers.MultiHeadAttention(num_heads=num_heads, key_dim=embed_dim, name="cross_attention")
+        # feed-forward network
         self.dense_proj = keras.Sequential(
             [layers.Dense(latent_dim, activation="relu"), layers.Dense(embed_dim)],
             name="dense_proj",
@@ -142,6 +156,7 @@ class TransformerDecoder(layers.Layer):
 
     def call(self, inputs, mask=None):
         decoder_inputs, encoder_outputs = inputs
+        # build causal and optional padding mask
         causal_mask = self.get_causal_attention_mask(decoder_inputs)
         decoder_padding_mask = mask[0] if isinstance(mask, (list, tuple)) and len(mask) > 0 else mask
         encoder_padding_mask = mask[1] if isinstance(mask, (list, tuple)) and len(mask) > 1 else None
@@ -155,21 +170,26 @@ class TransformerDecoder(layers.Layer):
         if encoder_padding_mask is not None:
             cross_attention_mask = tf.cast(encoder_padding_mask[:, None, :], dtype=tf.bool)
 
+        # decoder self-attention
         attn_output_1 = self.attention_1(
             query=decoder_inputs,
             value=decoder_inputs,
             key=decoder_inputs,
             attention_mask=self_attention_mask,
         )
+        # residual + layernorm
         out_1 = self.layernorm_1(decoder_inputs + attn_output_1)
+        # cross-attention: query from decoder, key/value from encoder
         attn_output_2 = self.attention_2(
             query=out_1,
             value=encoder_outputs,
             key=encoder_outputs,
             attention_mask=cross_attention_mask,
         )
+        # residual + layernorm
         out_2 = self.layernorm_2(out_1 + attn_output_2)
 
+        # return per-token ffn + final residual + norm
         return self.layernorm_3(out_2 + self.dense_proj(out_2))
 
     def get_causal_attention_mask(self, inputs):
@@ -185,17 +205,24 @@ class TransformerDecoder(layers.Layer):
 
 
 def build_transformer(encoder_layer_cls, sequence_length, vocab_size, embed_dim, latent_dim, num_heads, model_name):
+    # define encoder input as int
     encoder_inputs = keras.Input(shape=(None,), dtype="int64", name="encoder_inputs")
+    # get encoder positional embeddings
     x = PositionalEmbedding(sequence_length, vocab_size, embed_dim)(encoder_inputs)
     encoder_outputs = encoder_layer_cls(embed_dim, latent_dim, num_heads, name="transformer_encoder")(x)
 
+    # define decoder inputs as int
     decoder_inputs = keras.Input(shape=(None,), dtype="int64", name="decoder_inputs")
+    # decoder inputs are encoder outputs
     encoded_seq_inputs = keras.Input(shape=(None, embed_dim), name="decoder_state_inputs")
+    # get decoder positional embeddings
     x = PositionalEmbedding(sequence_length, vocab_size, embed_dim)(decoder_inputs)
     x = TransformerDecoder(embed_dim, latent_dim, num_heads)([x, encoded_seq_inputs])
     x = layers.Dropout(0.5)(x)
     decoder_outputs = layers.Dense(vocab_size, activation="softmax")(x)
     decoder = keras.Model([decoder_inputs, encoded_seq_inputs], decoder_outputs, name="decoder")
+
+    # get decoder outputs
     final_decoder_outputs = decoder([decoder_inputs, encoder_outputs])
     model = keras.Model(
         {"encoder_inputs": encoder_inputs, "decoder_inputs": decoder_inputs},

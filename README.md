@@ -11,13 +11,16 @@ This project is aligned to the compute-server stack (`tf.keras` with TensorFlow 
 - NumPy `<2.0`
 - Matplotlib (for Task 2 attention heatmap export)
 
-Install dependencies:
+## Conda setup and install:
 
 ```bash
+conda create -n dl-3-11 python=3.11
+conda activate dl-3-11
+
 python3 -m pip install -r requirements.txt
 ```
 
-## Setup
+## Venv setup and install:
 
 ```bash
 python3 -m venv .venv
